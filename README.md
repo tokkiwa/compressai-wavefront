@@ -1,6 +1,6 @@
 # CompressAI Wavefront
 
-**Wavefront-parallelized autoregressive image compression for 7x faster encoding/decoding**
+**Wavefront-parallelized autoregressive image compression for 10-17x faster encoding/decoding**
 
 This repository provides optimized implementations of autoregressive image compression models that use wavefront parallelization to achieve significant speedups on GPU.
 
@@ -8,32 +8,47 @@ This repository provides optimized implementations of autoregressive image compr
 
 | Model | Description | Reference |
 |-------|-------------|-----------|
-| **MBT2018WaveFront** | Mean-scale hyperprior with autoregressive context | [Minnen et al., 2018](https://arxiv.org/abs/1809.02736) |
-| **Cheng2020WaveFront** | Attention-based model with autoregressive context | [Cheng et al., 2020](https://arxiv.org/abs/2001.01568) |
+| **MBT2018WaveFrontV2** | Mean-scale hyperprior with autoregressive context | [Minnen et al., 2018](https://arxiv.org/abs/1809.02736) |
+| **Cheng2020WaveFrontV2** | Attention-based model with autoregressive context | [Cheng et al., 2020](https://arxiv.org/abs/2001.01568) |
 
 ## 🚀 Performance
 
-Benchmarked on NVIDIA RTX 3080 GPU with 768×512 Kodak images:
+Benchmarked on NVIDIA A100 GPU with 768×512 Kodak images using all pre-trained quality levels:
 
-### MBT2018WaveFront
+### MBT2018WaveFrontV2
 
-| Operation | Original | Wavefront | Speedup |
-|-----------|----------|-----------|---------|
-| Compress | 2.52s | 0.32s | **7.96x** |
-| Decompress | 5.67s | 0.78s | **7.30x** |
-| **Total** | 8.19s | 1.09s | **7.49x** |
+| Quality | Compress Speedup | Decompress Speedup | PSNR | BPP |
+|---------|------------------|-------------------|------|-----|
+| 1 | 9.7x | 13.7x | 28.62 dB | 0.0892 |
+| 2 | 18.8x | 13.4x | 29.99 dB | 0.1600 |
+| 3 | 18.8x | 13.3x | 31.66 dB | 0.2584 |
+| 4 | 18.9x | 13.4x | 33.31 dB | 0.4026 |
+| 5 | 14.5x | 12.9x | 35.26 dB | 0.6070 |
+| 6 | 16.8x | 13.0x | 37.19 dB | 0.8569 |
+| 7 | 17.2x | 13.1x | 39.29 dB | 1.1685 |
+| 8 | 17.4x | 12.9x | 41.14 dB | 1.5485 |
+| **Average** | **16.5x** | **13.2x** | - | - |
 
-### Cheng2020WaveFront
+### Cheng2020WaveFrontV2
 
-| Operation | Original | Wavefront | Speedup |
-|-----------|----------|-----------|---------|
-| Compress | 2.56s | 0.32s | **8.06x** |
-| Decompress | 5.69s | 0.80s | **7.15x** |
-| **Total** | 8.25s | 1.11s | **7.41x** |
+| Quality | Compress Speedup | Decompress Speedup | PSNR | BPP |
+|---------|------------------|-------------------|------|-----|
+| 1 | 16.0x | 13.6x | 28.77 dB | 0.0900 |
+| 2 | 18.2x | 13.3x | 29.97 dB | 0.1433 |
+| 3 | 19.0x | 13.5x | 31.55 dB | 0.2388 |
+| 4 | 15.9x | 12.8x | 33.51 dB | 0.3961 |
+| 5 | 16.5x | 12.9x | 35.16 dB | 0.5705 |
+| 6 | 16.4x | 12.9x | 36.88 dB | 0.7868 |
+| **Average** | **17.0x** | **13.2x** | - | - |
 
-Quality remains virtually identical for both models:
-- PSNR difference: < 0.01 dB
-- BPP difference: < 0.1%
+### Key Optimizations (V2)
+
+- **torch.searchsorted()**: 18x faster `build_indexes` compared to original loop-based implementation
+- **F.unfold()**: Efficient batch crop extraction for diagonal processing
+- **scatter_()**: Fast in-place updates for y_hat tensor
+- **Diagonal batching**: Process all pixels on same diagonal in parallel
+
+Quality is identical to original implementation (same compressed bitstream when using same processing order).
 
 ## 📦 Installation
 
@@ -58,25 +73,23 @@ pip install torch torchvision compressai pillow pytest
 
 ## 🎯 Quick Start
 
-### MBT2018WaveFront
+### MBT2018WaveFrontV2
 
 ```python
 import torch
 from PIL import Image
 from torchvision.transforms.functional import to_tensor, to_pil_image
-from wavefront_model import MBT2018WaveFront
-from compressai.zoo.pretrained import load_pretrained
+from wavefront_model import MBT2018WaveFrontV2
+from compressai.zoo import mbt2018
 
-# Set deterministic mode for reproducible results
-torch.manual_seed(0)
-torch.cuda.manual_seed_all(0)
+# Enable deterministic mode for reproducible results
+torch.use_deterministic_algorithms(True)
 torch.backends.cudnn.deterministic = True
-torch.backends.cudnn.benchmark = False
 
-# Load model with pre-trained weights
-model = MBT2018WaveFront(N=192, M=192)
-checkpoint = torch.load("mbt2018-checkpoint.pth.tar")
-model.load_state_dict(load_pretrained(checkpoint))
+# Load model with pre-trained weights from CompressAI zoo
+base_model = mbt2018(quality=3, pretrained=True)
+model = MBT2018WaveFrontV2(N=base_model.N, M=base_model.M)
+model.load_state_dict(base_model.state_dict())
 model.eval().cuda()
 model.update()  # Important: Update entropy model parameters
 
@@ -84,11 +97,11 @@ model.update()  # Important: Update entropy model parameters
 img = Image.open("image.png")
 x = to_tensor(img).unsqueeze(0).cuda()
 
-# Compress (7x faster!)
+# Compress (16x faster!)
 with torch.no_grad():
     compressed = model.compress_wavefront(x)
 
-# Decompress (7x faster!)
+# Decompress (13x faster!)
 with torch.no_grad():
     reconstructed = model.decompress_wavefront(
         compressed["strings"], 
@@ -96,19 +109,20 @@ with torch.no_grad():
     )
 
 # Save result
-rec_img = to_pil_image(reconstructed["x_hat"].squeeze().cpu())
+rec_img = to_pil_image(reconstructed["x_hat"].squeeze().cpu().clamp(0, 1))
 rec_img.save("reconstructed.png")
 ```
 
-### Cheng2020WaveFront
+### Cheng2020WaveFrontV2
 
 ```python
-from wavefront_model import Cheng2020WaveFront
+from wavefront_model import Cheng2020WaveFrontV2
+from compressai.zoo import cheng2020_attn
 
-# Load Cheng2020 model (N varies by quality level)
-model = Cheng2020WaveFront(N=128)  # N=128 for quality level 3
-checkpoint = torch.load("cheng2020-checkpoint.pth.tar")
-model.load_state_dict(load_pretrained(checkpoint))
+# Load Cheng2020 model
+base_model = cheng2020_attn(quality=3, pretrained=True)
+model = Cheng2020WaveFrontV2(N=base_model.N)
+model.load_state_dict(base_model.state_dict())
 model.eval().cuda()
 model.update()
 
@@ -125,8 +139,11 @@ compressai-wavefront/
 ├── src/
 │   └── wavefront_model/
 │       ├── __init__.py
-│       ├── mbt2018_wavefront.py      # MBT2018 model
-│       └── cheng2020_wavefront.py    # Cheng2020 model
+│       ├── wavefront_mixin.py        # V2 Mixin with optimizations
+│       ├── mbt2018_wavefront.py      # MBT2018 model (V1)
+│       ├── mbt2018_wavefront_v2.py   # MBT2018 model (V2, recommended)
+│       ├── cheng2020_wavefront.py    # Cheng2020 model (V1)
+│       └── cheng2020_wavefront_v2.py # Cheng2020 model (V2, recommended)
 ├── tests/
 │   ├── test_mbt2018_wavefront.py     # MBT2018 tests
 │   └── test_cheng2020_wavefront.py   # Cheng2020 tests
@@ -201,19 +218,19 @@ This ensures that for any two pixels on the same diagonal, they are at least 3 r
 
 1. **Compatibility**: Data compressed with `compress_wavefront()` must be decompressed with `decompress_wavefront()`. It is NOT compatible with the original `compress()`/`decompress()` methods due to different processing order.
 
-2. **Pre-trained Weights**: This implementation uses the same architecture as the original MBT2018, so pre-trained weights from CompressAI can be used directly.
+2. **Pre-trained Weights**: This implementation uses the same architecture as the original models, so pre-trained weights from CompressAI zoo can be used directly.
 
-3. **GPU Recommended**: The speedup is most significant on GPU. CPU performance improvement is modest.
+3. **GPU Required**: The speedup requires CUDA GPU. The implementation falls back to sequential processing on CPU.
 
 4. **Model Update**: Always call `model.update()` after loading weights and before inference to update entropy model parameters.
 
-5. **Deterministic Mode**: For reproducible results, set the following before running:
+5. **Deterministic Mode**: For reproducible results on GPU, enable deterministic mode:
    ```python
-   torch.manual_seed(0)
-   torch.cuda.manual_seed_all(0)
+   torch.use_deterministic_algorithms(True)
    torch.backends.cudnn.deterministic = True
-   torch.backends.cudnn.benchmark = False
    ```
+
+6. **V1 vs V2**: V2 models (`MBT2018WaveFrontV2`, `Cheng2020WaveFrontV2`) are recommended as they include additional optimizations for better performance.
 
 ## 📚 References
 
