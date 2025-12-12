@@ -10,11 +10,11 @@ Reference:
     https://arxiv.org/abs/2001.01568
 """
 
-from compressai.models.waseda import Cheng2020Attention
+from compressai.models.waseda import Cheng2020Attention, Cheng2020Anchor
 from .wavefront_mixin import WaveFrontMixin
 
 
-class Cheng2020WaveFrontV2(WaveFrontMixin, Cheng2020Attention):
+class Cheng2020AttentionWaveFrontV2(WaveFrontMixin, Cheng2020Attention):
     """Wavefront-parallelized Cheng2020Attention model using Mixin pattern.
     
     This class uses multiple inheritance to add wavefront parallelization
@@ -39,4 +39,16 @@ class Cheng2020WaveFrontV2(WaveFrontMixin, Cheng2020Attention):
     """
 
     def __init__(self, N: int = 192, **kwargs):
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AnchorWaveFrontV2(WaveFrontMixin, Cheng2020Anchor):
+    """Wavefront-parallelized Cheng2020Anchor model (anchor variant).
+
+    This mirrors the attention wavefront class but uses the anchor encoder
+    from `compressai.models.waseda.Cheng2020Anchor` so we can compare
+    attention vs anchor variants fairly under the same wavefront V2 pipeline.
+    """
+
+    def __init__(self, N: int = 128, **kwargs):
         super().__init__(N=N, **kwargs)
