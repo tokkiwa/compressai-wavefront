@@ -23,7 +23,7 @@ from typing import Dict, List, Tuple, Any
 from compressai.ans import BufferedRansEncoder, RansDecoder
 
 
-class WaveFrontMixin:
+class WaveFrontMixinV2:
     """Mixin class providing wavefront parallelization for autoregressive models.
     
     This mixin adds compress_wavefront() and decompress_wavefront() methods
@@ -453,3 +453,6 @@ class WaveFrontMixin:
                 rv = self.gaussian_conditional.dequantize(rv, means_hat)
 
                 y_hat[:, :, h + padding, w + padding] = rv.squeeze()
+
+# Backward compatibility
+WaveFrontMixin = WaveFrontMixinV2
