@@ -11,36 +11,6 @@ This repository provides optimized implementations of autoregressive image compr
 | **MBT2018WaveFrontV2** | Mean-scale hyperprior with autoregressive context | [Minnen et al., 2018](https://arxiv.org/abs/1809.02736) |
 | **Cheng2020WaveFrontV2** | Attention-based model with autoregressive context | [Cheng et al., 2020](https://arxiv.org/abs/2001.01568) |
 
-## 🚀 Performance
-
-Benchmarked on NVIDIA A100 GPU with 768×512 Kodak images using all pre-trained quality levels:
-
-### MBT2018WaveFrontV2
-
-| Quality | Compress Speedup | Decompress Speedup | PSNR | BPP |
-|---------|------------------|-------------------|------|-----|
-| 1 | 9.7x | 13.7x | 28.62 dB | 0.0892 |
-| 2 | 18.8x | 13.4x | 29.99 dB | 0.1600 |
-| 3 | 18.8x | 13.3x | 31.66 dB | 0.2584 |
-| 4 | 18.9x | 13.4x | 33.31 dB | 0.4026 |
-| 5 | 14.5x | 12.9x | 35.26 dB | 0.6070 |
-| 6 | 16.8x | 13.0x | 37.19 dB | 0.8569 |
-| 7 | 17.2x | 13.1x | 39.29 dB | 1.1685 |
-| 8 | 17.4x | 12.9x | 41.14 dB | 1.5485 |
-| **Average** | **16.5x** | **13.2x** | - | - |
-
-### Cheng2020WaveFrontV2
-
-| Quality | Compress Speedup | Decompress Speedup | PSNR | BPP |
-|---------|------------------|-------------------|------|-----|
-| 1 | 16.0x | 13.6x | 28.77 dB | 0.0900 |
-| 2 | 18.2x | 13.3x | 29.97 dB | 0.1433 |
-| 3 | 19.0x | 13.5x | 31.55 dB | 0.2388 |
-| 4 | 15.9x | 12.8x | 33.51 dB | 0.3961 |
-| 5 | 16.5x | 12.9x | 35.16 dB | 0.5705 |
-| 6 | 16.4x | 12.9x | 36.88 dB | 0.7868 |
-| **Average** | **17.0x** | **13.2x** | - | - |
-
 ### Key Optimizations (V2)
 
 - **torch.searchsorted()**: 18x faster `build_indexes` compared to original loop-based implementation
@@ -49,6 +19,21 @@ Benchmarked on NVIDIA A100 GPU with 768×512 Kodak images using all pre-trained 
 - **Diagonal batching**: Process all pixels on same diagonal in parallel
 
 Quality is identical to original implementation (same compressed bitstream when using same processing order).
+
+## 📊 Measured Speed (avg seconds per image)
+
+Benchmark results on Kodak (24 images) and CLIC (quality 3, average across dataset). Speedup is `orig_total / wf_total`.
+
+| Model                         | Data  | wf\_comp | wf\_decomp | wf\_total | orig\_comp | orig\_decomp | orig\_total | Speedup |
+|-------------------------------|-------|---------:|-----------:|----------:|-----------:|-------------:|------------:|--------:|
+| MBT2018WaveFrontV2            | Kodak | 0.1223   | 0.4280     | 0.5503    | 2.5491     | 5.6723       | 8.2214      | 14.9×   |
+| Cheng2020AttentionWaveFrontV2 | Kodak | 0.1606   | 0.4629     | 0.6235    | 2.8112     | 5.9367       | 8.7480      | 14.0×   |
+| Cheng2020 Anchor Checkerboard | Kodak | –        | –          | –         | 0.0831     | 0.0620       | 0.1451      | –       |
+| InvCompressWaveFront          | Kodak | 0.1504   | 0.4607     | 0.6111    | 2.5268     | 5.6637       | 8.1905      | 13.4×   |
+| MBT2018WaveFrontV2            | CLIC  | 0.4635   | 1.3920     | 1.8555    | 18.2797    | 40.6651      | 58.9448     | 31.8×   |
+| Cheng2020AttentionWaveFrontV2 | CLIC  | 0.5039   | 1.4191     | 1.9229    | 19.5904    | 41.9153      | 61.5056     | 32.0×   |
+| Cheng2020 Anchor Checkerboard | CLIC  | –        | –          | –         | 0.4567     | 0.3504       | 0.8070      | –       |
+| InvCompressWaveFront          | CLIC  | 0.8146   | 1.6610     | 2.4756    | 21.2993    | 43.0305      | 64.3298     | 26.0×   |
 
 ## 📦 Installation
 
@@ -70,93 +55,6 @@ pip install -e .
 ```bash
 pip install torch torchvision compressai pillow pytest
 ```
-
-## 🎯 Quick Start
-
-### MBT2018WaveFrontV2
-
-```python
-import torch
-from PIL import Image
-from torchvision.transforms.functional import to_tensor, to_pil_image
-from wavefront_model import MBT2018WaveFrontV2
-from compressai.zoo import mbt2018
-
-# Enable deterministic mode for reproducible results
-torch.use_deterministic_algorithms(True)
-torch.backends.cudnn.deterministic = True
-
-# Load model with pre-trained weights from CompressAI zoo
-base_model = mbt2018(quality=3, pretrained=True)
-model = MBT2018WaveFrontV2(N=base_model.N, M=base_model.M)
-model.load_state_dict(base_model.state_dict())
-model.eval().cuda()
-model.update()  # Important: Update entropy model parameters
-
-# Load image
-img = Image.open("image.png")
-x = to_tensor(img).unsqueeze(0).cuda()
-
-# Compress (16x faster!)
-with torch.no_grad():
-    compressed = model.compress_wavefront(x)
-
-# Decompress (13x faster!)
-with torch.no_grad():
-    reconstructed = model.decompress_wavefront(
-        compressed["strings"], 
-        compressed["shape"]
-    )
-
-# Save result
-rec_img = to_pil_image(reconstructed["x_hat"].squeeze().cpu().clamp(0, 1))
-rec_img.save("reconstructed.png")
-```
-
-### Cheng2020WaveFrontV2
-
-```python
-from wavefront_model import Cheng2020WaveFrontV2
-from compressai.zoo import cheng2020_attn
-
-# Load Cheng2020 model
-base_model = cheng2020_attn(quality=3, pretrained=True)
-model = Cheng2020WaveFrontV2(N=base_model.N)
-model.load_state_dict(base_model.state_dict())
-model.eval().cuda()
-model.update()
-
-# Same compress/decompress API as MBT2018
-with torch.no_grad():
-    compressed = model.compress_wavefront(x)
-    reconstructed = model.decompress_wavefront(compressed["strings"], compressed["shape"])
-```
-
-## 📁 Repository Structure
-
-```
-compressai-wavefront/
-├── src/
-│   └── wavefront_model/
-│       ├── __init__.py
-│       ├── wavefront_mixin.py        # V2 Mixin with optimizations
-│       ├── mbt2018_wavefront.py      # MBT2018 model (V1)
-│       ├── mbt2018_wavefront_v2.py   # MBT2018 model (V2, recommended)
-│       ├── cheng2020_wavefront.py    # Cheng2020 model (V1)
-│       └── cheng2020_wavefront_v2.py # Cheng2020 model (V2, recommended)
-├── tests/
-│   ├── test_mbt2018_wavefront.py     # MBT2018 tests
-│   └── test_cheng2020_wavefront.py   # Cheng2020 tests
-├── scripts/
-│   └── benchmark.py                  # Benchmarking script
-├── examples/
-│   └── basic_usage.py                # Usage example
-├── README.md
-├── setup.py
-├── requirements.txt
-└── LICENSE
-```
-
 ## 🧪 Testing
 
 Run the test suite:
