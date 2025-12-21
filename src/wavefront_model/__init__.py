@@ -34,6 +34,7 @@ from .cheng2020_wavefront import (
 
 from .cheng2020_torch_ans import (
     Cheng2020AttentionTorchRans,
+    Cheng2020AnchorCheckerboardTorchRans,
     GaussianConditionalTorchRans,
 )
 
@@ -61,6 +62,7 @@ __all__ = [
     "Cheng2020AnchorWaveFrontV2",
     # Cheng2020 TorchRans (non-wavefront, just faster RANS)
     "Cheng2020AttentionTorchRans",
+    "Cheng2020AnchorCheckerboardTorchRans",
     "GaussianConditionalTorchRans",
     # InvCompress
     "InvCompressWaveFront",

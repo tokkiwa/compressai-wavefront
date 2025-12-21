@@ -267,3 +267,118 @@ class GaussianConditionalTorchRans:
         if means is not None:
             outputs = outputs + means
         return outputs
+
+
+class Cheng2020AnchorCheckerboardTorchRans(Cheng2020AnchorCheckerboard):
+    """Cheng2020 Checkerboard with TorchRans for faster entropy coding.
+    
+    Replaces GaussianConditional.compress/decompress with TorchRans version
+    to avoid Python tolist() overhead in the 2-pass checkerboard encoding.
+    
+    Speedup on GaussianConditional level:
+        - Compress: ~6x faster
+        - Decompress: ~9x faster
+    """
+
+    def __init__(self, N: int = 192, **kwargs):
+        super().__init__(N=N, **kwargs)
+        self._gc_torch_rans = None
+        
+    def _get_gc_torch_rans(self):
+        """Get TorchRans wrapper for the nested GaussianConditional."""
+        if self._gc_torch_rans is None:
+            gc = self.latent_codec["y"]["y"].gaussian_conditional
+            self._gc_torch_rans = GaussianConditionalTorchRans(gc)
+        return self._gc_torch_rans
+
+    def compress(self, x):
+        """Compress using TorchRans for GaussianConditional."""
+        if not HAS_TORCH_ANS:
+            return super().compress(x)
+        
+        y = self.g_a(x)
+        
+        # Hyper encoding (use original - entropy_bottleneck is different)
+        hyper_codec = self.latent_codec["hyper"]
+        z = hyper_codec.h_a(y)
+        z_strings = hyper_codec.entropy_bottleneck.compress(z)
+        z_hat = hyper_codec.entropy_bottleneck.decompress(z_strings, z.size()[-2:])
+        side_params = hyper_codec.h_s(z_hat)
+        
+        # Checkerboard encoding with TorchRans
+        gc_torch = self._get_gc_torch_rans()
+        ckbd_codec = self.latent_codec["y"]
+        gc_codec = ckbd_codec.latent_codec["y"]
+        
+        n, c, h, w = y.shape
+        y_hat_ = side_params.new_zeros((2, n, c, h, w // 2))
+        side_params_ = ckbd_codec.unembed(side_params)
+        y_ = ckbd_codec.unembed(y)
+        y_strings_ = [None, None]
+
+        for i in range(2):
+            y_ctx_i = ckbd_codec.unembed(ckbd_codec.context_prediction(ckbd_codec.embed(y_hat_)))[i]
+            if i == 0:
+                y_ctx_i = ckbd_codec._mask_all(y_ctx_i)
+            params_i = ckbd_codec.entropy_parameters(ckbd_codec.merge(y_ctx_i, side_params_[i]))
+            
+            gaussian_params = gc_codec.entropy_parameters(params_i)
+            scales_hat, means_hat = gc_codec._chunk(gaussian_params)
+            indexes = gc_codec.gaussian_conditional.build_indexes(scales_hat)
+            
+            # TorchRans compress
+            y_strings_[i] = gc_torch.compress(y_[i], indexes, means_hat)
+            
+            # Get y_hat for context
+            y_hat_[i] = gc_torch.decompress(y_strings_[i], indexes, means_hat)
+
+        # Match original format: [y0_strings, y1_strings, z_strings]
+        return {
+            "strings": [y_strings_[0], y_strings_[1], z_strings],
+            "shape": z.size()[-2:],
+        }
+
+    def decompress(self, strings, shape):
+        """Decompress using TorchRans for GaussianConditional."""
+        if not HAS_TORCH_ANS:
+            return super().decompress(strings, shape)
+        
+        # Match original format: [y0_strings, y1_strings, z_strings]
+        y_strings_ = [strings[0], strings[1]]
+        z_strings = strings[2]
+        
+        # Decompress z
+        hyper_codec = self.latent_codec["hyper"]
+        z_hat = hyper_codec.entropy_bottleneck.decompress(z_strings, shape)
+        side_params = hyper_codec.h_s(z_hat)
+        
+        # Checkerboard decoding with TorchRans
+        gc_torch = self._get_gc_torch_rans()
+        ckbd_codec = self.latent_codec["y"]
+        gc_codec = ckbd_codec.latent_codec["y"]
+        
+        n = 1
+        c = side_params.size(1) // 2
+        h = shape[0] * 4
+        w = shape[1] * 4
+        
+        y_hat_ = side_params.new_zeros((2, n, c, h, w // 2))
+        side_params_ = ckbd_codec.unembed(side_params)
+
+        for i in range(2):
+            y_ctx_i = ckbd_codec.unembed(ckbd_codec.context_prediction(ckbd_codec.embed(y_hat_)))[i]
+            if i == 0:
+                y_ctx_i = ckbd_codec._mask_all(y_ctx_i)
+            params_i = ckbd_codec.entropy_parameters(ckbd_codec.merge(y_ctx_i, side_params_[i]))
+            
+            gaussian_params = gc_codec.entropy_parameters(params_i)
+            scales_hat, means_hat = gc_codec._chunk(gaussian_params)
+            indexes = gc_codec.gaussian_conditional.build_indexes(scales_hat)
+            
+            # TorchRans decompress
+            y_hat_[i] = gc_torch.decompress(y_strings_[i], indexes, means_hat)
+
+        y_hat = ckbd_codec.embed(y_hat_)
+        x_hat = self.g_s(y_hat).clamp_(0, 1)
+        
+        return {"x_hat": x_hat}
