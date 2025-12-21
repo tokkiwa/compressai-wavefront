@@ -80,8 +80,9 @@ class InvCompress(Cheng2020Anchor):
         kernel_size = 5  # context prediction kernel size
         padding = (kernel_size - 1) // 2
 
-        y_height = z_hat.size(2) * s
-        y_width = z_hat.size(3) * s
+        # Use actual y dimensions instead of z_hat.size * s to handle rounding correctly
+        y_height = y.size(2)
+        y_width = y.size(3)
 
         y_hat = F.pad(y, (padding, padding, padding, padding))
 
@@ -97,9 +98,9 @@ class InvCompress(Cheng2020Anchor):
             )
             y_strings.append(string)
 
-        return {"strings": [y_strings, z_strings], "shape": z.size()[-2:], "y": y}
+        return {"strings": [y_strings, z_strings], "shape": z.size()[-2:], "y_shape": y.size()[-2:], "y": y}
 
-    def decompress(self, strings, shape):
+    def decompress(self, strings, shape, y_shape=None):
         assert isinstance(strings, list) and len(strings) == 2
 
         if next(self.parameters()).device != torch.device("cpu"):
@@ -115,8 +116,12 @@ class InvCompress(Cheng2020Anchor):
         kernel_size = 5  # context prediction kernel size
         padding = (kernel_size - 1) // 2
 
-        y_height = z_hat.size(2) * s
-        y_width = z_hat.size(3) * s
+        # Use provided y_shape if available, otherwise fall back to z_hat.size * s
+        if y_shape is not None:
+            y_height, y_width = y_shape
+        else:
+            y_height = z_hat.size(2) * s
+            y_width = z_hat.size(3) * s
 
         y_hat = torch.zeros(
             (z_hat.size(0), self.M, y_height + 2 * padding, y_width + 2 * padding),

@@ -76,6 +76,7 @@ venv.bak/
 *.pth.tar
 *.pt
 *.ckpt
+weights/
 
 # Images (keep examples small)
 *.png

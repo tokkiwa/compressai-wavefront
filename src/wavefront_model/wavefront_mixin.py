@@ -117,8 +117,9 @@ class WaveFrontMixinV2:
         kernel_size = 5
         padding = (kernel_size - 1) // 2
 
-        y_height = z_hat.size(2) * s
-        y_width = z_hat.size(3) * s
+        # Use actual y dimensions, not computed from z_hat
+        y_height = y.size(2)
+        y_width = y.size(3)
 
         y_hat = F.pad(y, (padding, padding, padding, padding))
 
@@ -160,6 +161,7 @@ class WaveFrontMixinV2:
         kernel_size = 5
         padding = (kernel_size - 1) // 2
 
+        # y dimensions are z_hat * s (requires proper padding of input image)
         y_height = z_hat.size(2) * s
         y_width = z_hat.size(3) * s
 
@@ -252,6 +254,8 @@ class WaveFrontMixinV2:
             else:
                 # Use unfold for batch crop
                 patches = F.unfold(y_hat, kernel_size=kernel_size)
+                # unfold output corresponds to sliding window from (0,0) to (H_out-1, W_out-1)
+                # so index for (h, w) is simply h * W_out + w
                 patch_indices = h_coords * W_out + w_coords
                 selected_patches = patches[0, :, patch_indices]
                 y_crops_batch = selected_patches.t().reshape(n_pixels, M, kernel_size, kernel_size)
@@ -378,6 +382,8 @@ class WaveFrontMixinV2:
             
             # Use unfold for batch crop
             patches = F.unfold(y_hat, kernel_size=kernel_size)
+            # unfold output corresponds to sliding window from (0,0) to (H_out-1, W_out-1)
+            # so index for (h, w) is simply h * W_out + w
             patch_indices = h_coords * W_out + w_coords
             selected_patches = patches[0, :, patch_indices]
             y_crops_batch = selected_patches.t().reshape(n_pixels, M, kernel_size, kernel_size)
