@@ -8,6 +8,7 @@ Available models:
     Cheng2020AttentionWaveFrontV1, V2, V3 - Cheng2020 Attention model variants
     Cheng2020AnchorWaveFrontV2 - Cheng2020 Anchor variant
     InvCompressWaveFrontV2, V3 - InvCompress model variants
+    Cheng2020AttentionTorchRans - Serial AR + TorchRans for faster decompress
 
 Recommended: Use V3 models for best performance (requires TorchRans C++ extension).
 """
@@ -29,6 +30,11 @@ from .cheng2020_wavefront import (
     Cheng2020AttentionWaveFrontV2,
     Cheng2020AttentionWaveFrontV3,
     Cheng2020AnchorWaveFrontV2,
+)
+
+from .cheng2020_torch_ans import (
+    Cheng2020AttentionTorchRans,
+    GaussianConditionalTorchRans,
 )
 
 from .invcompress_wavefront import (
@@ -53,6 +59,9 @@ __all__ = [
     "Cheng2020AttentionWaveFrontV2",
     "Cheng2020AttentionWaveFrontV3",
     "Cheng2020AnchorWaveFrontV2",
+    # Cheng2020 TorchRans (non-wavefront, just faster RANS)
+    "Cheng2020AttentionTorchRans",
+    "GaussianConditionalTorchRans",
     # InvCompress
     "InvCompressWaveFront",
     "InvCompressWaveFrontV2",
