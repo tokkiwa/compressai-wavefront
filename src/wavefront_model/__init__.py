@@ -16,6 +16,7 @@ Recommended: Use V3 models for best performance (requires TorchRans C++ extensio
 from .wavefront_mixin_v1 import WaveFrontMixinV1
 from .wavefront_mixin_v2 import WaveFrontMixinV2
 from .wavefront_mixin_v3 import WaveFrontMixinV3
+from .wavefront_mixin_v4 import WaveFrontMixinV4
 
 from .mbt2018_wavefront import (
     MBT2018WaveFront,
@@ -49,6 +50,7 @@ __all__ = [
     "WaveFrontMixinV1",
     "WaveFrontMixinV2",
     "WaveFrontMixinV3",
+    "WaveFrontMixinV4",
     # MBT2018
     "MBT2018WaveFront",
     "MBT2018WaveFrontV1",

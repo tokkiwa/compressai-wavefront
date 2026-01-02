@@ -26,6 +26,7 @@ from compressai.models.waseda import Cheng2020Attention, Cheng2020Anchor
 from .wavefront_mixin_v1 import WaveFrontMixinV1
 from .wavefront_mixin_v2 import WaveFrontMixinV2
 from .wavefront_mixin_v3 import WaveFrontMixinV3
+from .wavefront_mixin_v4 import WaveFrontMixinV4
 
 
 class Cheng2020AttentionWaveFrontV1(WaveFrontMixinV1, Cheng2020Attention):
@@ -64,6 +65,54 @@ class Cheng2020AttentionWaveFrontV3(WaveFrontMixinV3, Cheng2020Attention):
     """
 
     def __init__(self, N: int = 192, **kwargs):
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AttentionWaveFrontV4(WaveFrontMixinV4, Cheng2020Attention):
+    """Cheng2020Attention with V4 wavefront (torch_ans + cached patch indices).
+    
+    Experimental: caches flat patch indices per diagonal to reduce per-step
+    Python/indexting overhead when torch_ans/build_index_optimized are enabled.
+    """
+
+    def __init__(self, N: int = 192, **kwargs):
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AttentionWaveFrontV4GroupFillMean(WaveFrontMixinV4, Cheng2020Attention):
+    """Group fill using masked-mean of already-decoded neighbors (better RD).
+
+    Keeps diag_group_size>1 parallelism, but fills unknown centers with the mean
+    of known positions in the 5x5 patch (fallback to group_fill_value).
+    """
+
+    def __init__(self, N: int = 192, **kwargs):
+        self.diag_group_size = 4
+        self.use_group_fill = True
+        self.group_fill_masked_mean = True
+        self.group_fill_value = 0.0
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AttentionWaveFrontV4GroupFill2Mean(WaveFrontMixinV4, Cheng2020Attention):
+    """Group fill masked-mean with diag_group_size=2 (faster, RD少し改善)."""
+
+    def __init__(self, N: int = 192, **kwargs):
+        self.diag_group_size = 2
+        self.use_group_fill = True
+        self.group_fill_masked_mean = True
+        self.group_fill_value = 0.0
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AttentionWaveFrontV4GroupFill3Mean(WaveFrontMixinV4, Cheng2020Attention):
+    """Group fill masked-mean with diag_group_size=3 (faster, RD少し改善)."""
+
+    def __init__(self, N: int = 192, **kwargs):
+        self.diag_group_size = 3
+        self.use_group_fill = True
+        self.group_fill_masked_mean = True
+        self.group_fill_value = 0.0
         super().__init__(N=N, **kwargs)
 
 
