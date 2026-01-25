@@ -22,6 +22,13 @@ from typing import Dict, List, Tuple, Any
 
 from compressai.ans import BufferedRansEncoder, RansDecoder
 
+# Optional TorchRans extension
+try:
+    from .torch_ans import TorchRansEncoder, TorchRansDecoder
+    HAS_TORCH_ANS = True
+except ImportError:
+    HAS_TORCH_ANS = False
+
 
 class WaveFrontMixinV2:
     """Mixin class providing wavefront parallelization for autoregressive models.
@@ -44,6 +51,7 @@ class WaveFrontMixinV2:
         super().__init__(*args, **kwargs)
         # Cache for diagonal indices (reused for same image sizes)
         self._diag_cache: Dict[Tuple[int, int], List[Tuple[torch.Tensor, torch.Tensor]]] = {}
+        self._cdf_cache: Dict[str, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
 
     def _get_diag_indices(
         self, height: int, width: int, device: torch.device
@@ -93,6 +101,17 @@ class WaveFrontMixinV2:
         indexes = torch.searchsorted(scale_table, scales.reshape(-1))
         indexes = torch.clamp(indexes, 0, len(scale_table) - 1)
         return indexes.reshape(scales.shape).int()
+
+    def _get_cdf_tensors(self):
+        """Get CDF tensors for torch_ans (cached)."""
+        cache_key = "gaussian_conditional"
+        if cache_key not in self._cdf_cache:
+            gc = self.gaussian_conditional
+            cdfs = gc.quantized_cdf.int().contiguous()
+            cdfs_sizes = gc.cdf_length.int().contiguous()
+            offsets = gc.offset.int().contiguous()
+            self._cdf_cache[cache_key] = (cdfs, cdfs_sizes, offsets)
+        return self._cdf_cache[cache_key]
 
     def compress_wavefront(self, x: torch.Tensor) -> Dict[str, Any]:
         """Compress image using optimized wavefront parallelization.
@@ -206,11 +225,15 @@ class WaveFrontMixinV2:
         padding: int,
     ) -> bytes:
         """Optimized wavefront-parallelized autoregressive compression."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        encoder = BufferedRansEncoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            encoder = TorchRansEncoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            encoder = BufferedRansEncoder()
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
         device = y_hat.device
         M = y_hat.size(1)
@@ -292,10 +315,14 @@ class WaveFrontMixinV2:
                 all_indexes[pixel_idx:pixel_idx + n_pixels] = indexes_batch.to(torch.int32)
                 pixel_idx += n_pixels
 
-        symbols_list = all_symbols.reshape(-1).tolist()
-        indexes_list = all_indexes.reshape(-1).tolist()
-
-        encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
+        if use_torch_ans:
+            symbols_flat = all_symbols.reshape(-1).contiguous()
+            indexes_flat = all_indexes.reshape(-1).contiguous()
+            encoder.encode_with_indexes(symbols_flat, indexes_flat, cdfs, cdfs_sizes, offsets)
+        else:
+            symbols_list = all_symbols.reshape(-1).tolist()
+            indexes_list = all_indexes.reshape(-1).tolist()
+            encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
 
         return encoder.flush()
 
@@ -309,11 +336,15 @@ class WaveFrontMixinV2:
         padding: int,
     ) -> bytes:
         """Sequential autoregressive compression for CPU (diagonal order)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        encoder = BufferedRansEncoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            encoder = TorchRansEncoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            encoder = BufferedRansEncoder()
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
 
         y_original = y_hat.clone()
@@ -347,7 +378,12 @@ class WaveFrontMixinV2:
                 symbols_list.extend(y_q.squeeze().tolist())
                 indexes_list.extend(indexes.squeeze().tolist())
 
-        encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
+        if use_torch_ans:
+            symbols_flat = torch.tensor(symbols_list, dtype=torch.int32)
+            indexes_flat = torch.tensor(indexes_list, dtype=torch.int32)
+            encoder.encode_with_indexes(symbols_flat, indexes_flat, cdfs, cdfs_sizes, offsets)
+        else:
+            encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
         return encoder.flush()
 
     def _decompress_ar_wavefront_optimized(
@@ -361,11 +397,15 @@ class WaveFrontMixinV2:
         padding: int,
     ) -> None:
         """Optimized wavefront-parallelized autoregressive decompression."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        decoder = RansDecoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            decoder = TorchRansDecoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            decoder = RansDecoder()
         decoder.set_stream(y_string)
 
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
@@ -403,10 +443,14 @@ class WaveFrontMixinV2:
             
             indexes_batch = self._build_indexes_optimized(scales_hat_batch)
             
-            indexes_flat = indexes_batch.reshape(-1).tolist()
-            rv_flat = decoder.decode_stream(indexes_flat, cdf, cdf_lengths, offsets)
-            
-            rv_batch = torch.tensor(rv_flat, device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
+            if use_torch_ans:
+                indexes_flat = indexes_batch.reshape(-1).int().contiguous()
+                rv_tensor = decoder.decode_stream(indexes_flat, cdfs, cdfs_sizes, offsets)
+                rv_batch = rv_tensor.to(device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
+            else:
+                indexes_flat = indexes_batch.reshape(-1).tolist()
+                rv_flat = decoder.decode_stream(indexes_flat, cdf, cdf_lengths, offsets)
+                rv_batch = torch.tensor(rv_flat, device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
             rv_batch = self.gaussian_conditional.dequantize(rv_batch, means_hat_batch)
             
             # scatter_ for batch update
@@ -424,11 +468,15 @@ class WaveFrontMixinV2:
         padding: int,
     ) -> None:
         """Sequential autoregressive decompression for CPU (diagonal order)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        decoder = RansDecoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            decoder = TorchRansDecoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            decoder = RansDecoder()
         decoder.set_stream(y_string)
 
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
@@ -452,10 +500,15 @@ class WaveFrontMixinV2:
 
                 indexes = self._build_indexes_optimized(scales_hat)
 
-                rv = decoder.decode_stream(
-                    indexes.squeeze().tolist(), cdf, cdf_lengths, offsets
-                )
-                rv = torch.Tensor(rv).reshape(1, -1, 1, 1).to(device)
+                if use_torch_ans:
+                    indexes_tensor = indexes.squeeze().int().contiguous()
+                    rv = decoder.decode_stream(indexes_tensor, cdfs, cdfs_sizes, offsets)
+                    rv = rv.to(device=device, dtype=y_hat.dtype).reshape(1, -1, 1, 1)
+                else:
+                    rv = decoder.decode_stream(
+                        indexes.squeeze().tolist(), cdf, cdf_lengths, offsets
+                    )
+                    rv = torch.Tensor(rv).reshape(1, -1, 1, 1).to(device)
                 rv = self.gaussian_conditional.dequantize(rv, means_hat)
 
                 y_hat[:, :, h + padding, w + padding] = rv.squeeze()

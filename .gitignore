@@ -76,8 +76,18 @@ venv.bak/
 *.pth.tar
 *.pt
 *.ckpt
+*.tar
+*.tar.gz
 weights/
-
+results/
+# Data / logs
+*.csv
+*.tsv
+*.log
+archive/
+archive_*/
+*_archive/
+*archive*
 # Images (keep examples small)
 *.png
 *.jpg

@@ -17,6 +17,7 @@ from .wavefront_mixin_v1 import WaveFrontMixinV1
 from .wavefront_mixin_v2 import WaveFrontMixinV2
 from .wavefront_mixin_v3 import WaveFrontMixinV3
 from .wavefront_mixin_v4 import WaveFrontMixinV4
+from .wavefront_mixin_all import WaveFrontMixinAll
 
 from .mbt2018_wavefront import (
     MBT2018WaveFront,
@@ -31,6 +32,7 @@ from .cheng2020_wavefront import (
     Cheng2020AttentionWaveFrontV2,
     Cheng2020AttentionWaveFrontV3,
     Cheng2020AnchorWaveFrontV2,
+    Cheng2020AttentionWaveFrontAll,
 )
 
 from .cheng2020_torch_ans import (
@@ -38,7 +40,10 @@ from .cheng2020_torch_ans import (
     Cheng2020AnchorCheckerboardTorchRans,
     GaussianConditionalTorchRans,
 )
+from .mbt2018_torch_ans import MBT2018TorchRans
+from .invcompress import InvCompressTorchRans
 
+from .invcompress import InvCompress
 from .invcompress_wavefront import (
     InvCompressWaveFront,
     InvCompressWaveFrontV2,
@@ -51,6 +56,7 @@ __all__ = [
     "WaveFrontMixinV2",
     "WaveFrontMixinV3",
     "WaveFrontMixinV4",
+    "WaveFrontMixinAll",
     # MBT2018
     "MBT2018WaveFront",
     "MBT2018WaveFrontV1",
@@ -61,12 +67,16 @@ __all__ = [
     "Cheng2020AttentionWaveFrontV1",
     "Cheng2020AttentionWaveFrontV2",
     "Cheng2020AttentionWaveFrontV3",
+    "Cheng2020AttentionWaveFrontAll",
     "Cheng2020AnchorWaveFrontV2",
     # Cheng2020 TorchRans (non-wavefront, just faster RANS)
     "Cheng2020AttentionTorchRans",
     "Cheng2020AnchorCheckerboardTorchRans",
     "GaussianConditionalTorchRans",
+    "MBT2018TorchRans",
+    "InvCompressTorchRans",
     # InvCompress
+    "InvCompress",
     "InvCompressWaveFront",
     "InvCompressWaveFrontV2",
     "InvCompressWaveFrontV3",

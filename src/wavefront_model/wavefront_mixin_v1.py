@@ -15,6 +15,7 @@ class WaveFrontMixinV1:
         super().__init__(*args, **kwargs)
         self._diag_cache = {}
         self._flat_indices_cache = {}
+        self._cdf_cache = {}
 
     # Diagonal helpers
     def _get_diag_indices(self, *args, **kwargs):
@@ -22,6 +23,9 @@ class WaveFrontMixinV1:
 
     def _get_flat_update_indices(self, *args, **kwargs):
         return _LegacyWFV1._get_flat_update_indices(self, *args, **kwargs)
+
+    def _get_cdf_tensors(self, *args, **kwargs):
+        return _LegacyWFV1._get_cdf_tensors(self, *args, **kwargs)
 
     # Public API
     def compress_wavefront(self, *args, **kwargs):
@@ -36,3 +40,9 @@ class WaveFrontMixinV1:
 
     def _decompress_ar_wavefront(self, *args, **kwargs):
         return _LegacyWFV1._decompress_ar_wavefront(self, *args, **kwargs)
+
+    def _compress_ar_sequential(self, *args, **kwargs):
+        return _LegacyWFV1._compress_ar_sequential(self, *args, **kwargs)
+
+    def _decompress_ar_sequential(self, *args, **kwargs):
+        return _LegacyWFV1._decompress_ar_sequential(self, *args, **kwargs)

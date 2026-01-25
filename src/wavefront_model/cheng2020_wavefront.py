@@ -27,6 +27,7 @@ from .wavefront_mixin_v1 import WaveFrontMixinV1
 from .wavefront_mixin_v2 import WaveFrontMixinV2
 from .wavefront_mixin_v3 import WaveFrontMixinV3
 from .wavefront_mixin_v4 import WaveFrontMixinV4
+from .wavefront_mixin_all import WaveFrontMixinAll
 
 
 class Cheng2020AttentionWaveFrontV1(WaveFrontMixinV1, Cheng2020Attention):
@@ -113,6 +114,17 @@ class Cheng2020AttentionWaveFrontV4GroupFill3Mean(WaveFrontMixinV4, Cheng2020Att
         self.use_group_fill = True
         self.group_fill_masked_mean = True
         self.group_fill_value = 0.0
+        super().__init__(N=N, **kwargs)
+
+
+class Cheng2020AttentionWaveFrontAll(WaveFrontMixinAll, Cheng2020Attention):
+    """Cheng2020Attention with selectable wavefront method.
+
+    wf_methods: {"loop", "batched", "selective"} (V1/V2/V3)
+    torchrans: bool (only affects "selective")
+    """
+
+    def __init__(self, N: int = 192, **kwargs):
         super().__init__(N=N, **kwargs)
 
 

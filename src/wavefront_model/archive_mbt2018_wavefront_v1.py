@@ -24,6 +24,13 @@ from typing import Dict, List, Tuple, Any
 from compressai.models.google import JointAutoregressiveHierarchicalPriors
 from compressai.ans import BufferedRansEncoder, RansDecoder
 
+# Optional TorchRans extension
+try:
+    from .torch_ans import TorchRansEncoder, TorchRansDecoder
+    HAS_TORCH_ANS = True
+except ImportError:
+    HAS_TORCH_ANS = False
+
 
 class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
     """Wavefront-parallelized MBT2018 model for fast compression/decompression.
@@ -69,6 +76,18 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
         self._diag_cache: Dict[Tuple[int, int], List[Tuple[torch.Tensor, torch.Tensor]]] = {}
         # Cache for flat update indices
         self._flat_indices_cache: Dict[Tuple[int, int, int, int], List[torch.Tensor]] = {}
+        self._cdf_cache: Dict[str, Tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+    def _get_cdf_tensors(self):
+        """Get CDF tensors for torch_ans (cached)."""
+        cache_key = "gaussian_conditional"
+        if cache_key not in self._cdf_cache:
+            gc = self.gaussian_conditional
+            cdfs = gc.quantized_cdf.int().contiguous()
+            cdfs_sizes = gc.cdf_length.int().contiguous()
+            offsets = gc.offset.int().contiguous()
+            self._cdf_cache[cache_key] = (cdfs, cdfs_sizes, offsets)
+        return self._cdf_cache[cache_key]
 
     def _get_diag_indices(
         self, height: int, width: int, device: torch.device
@@ -262,11 +281,15 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
         padding: int,
     ) -> bytes:
         """Wavefront-parallelized autoregressive compression (GPU optimized)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        encoder = BufferedRansEncoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            encoder = TorchRansEncoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            encoder = BufferedRansEncoder()
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
         device = y_hat.device
         M = y_hat.size(1)
@@ -348,10 +371,14 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
                 all_indexes[pixel_idx:pixel_idx + n_pixels] = indexes_batch.to(torch.int32)
                 pixel_idx += n_pixels
 
-        symbols_list = all_symbols.reshape(-1).tolist()
-        indexes_list = all_indexes.reshape(-1).tolist()
-
-        encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
+        if use_torch_ans:
+            symbols_flat = all_symbols.reshape(-1).contiguous()
+            indexes_flat = all_indexes.reshape(-1).contiguous()
+            encoder.encode_with_indexes(symbols_flat, indexes_flat, cdfs, cdfs_sizes, offsets)
+        else:
+            symbols_list = all_symbols.reshape(-1).tolist()
+            indexes_list = all_indexes.reshape(-1).tolist()
+            encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
 
         return encoder.flush()
 
@@ -365,11 +392,15 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
         padding: int,
     ) -> bytes:
         """Sequential autoregressive compression for CPU (diagonal order)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        encoder = BufferedRansEncoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            encoder = TorchRansEncoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            encoder = BufferedRansEncoder()
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
         device = y_hat.device
 
@@ -404,7 +435,12 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
                 symbols_list.extend(y_q.squeeze().tolist())
                 indexes_list.extend(indexes.squeeze().tolist())
 
-        encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
+        if use_torch_ans:
+            symbols_flat = torch.tensor(symbols_list, dtype=torch.int32)
+            indexes_flat = torch.tensor(indexes_list, dtype=torch.int32)
+            encoder.encode_with_indexes(symbols_flat, indexes_flat, cdfs, cdfs_sizes, offsets)
+        else:
+            encoder.encode_with_indexes(symbols_list, indexes_list, cdf, cdf_lengths, offsets)
         return encoder.flush()
 
     def _decompress_ar_wavefront(
@@ -418,11 +454,15 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
         padding: int,
     ) -> None:
         """Wavefront-parallelized autoregressive decompression (GPU optimized)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        decoder = RansDecoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            decoder = TorchRansDecoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            decoder = RansDecoder()
         decoder.set_stream(y_string)
 
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
@@ -461,10 +501,14 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
             
             indexes_batch = self.gaussian_conditional.build_indexes(scales_hat_batch)
             
-            indexes_flat = indexes_batch.reshape(-1).tolist()
-            rv_flat = decoder.decode_stream(indexes_flat, cdf, cdf_lengths, offsets)
-            
-            rv_batch = torch.tensor(rv_flat, device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
+            if use_torch_ans:
+                indexes_flat = indexes_batch.reshape(-1).int().contiguous()
+                rv_tensor = decoder.decode_stream(indexes_flat, cdfs, cdfs_sizes, offsets)
+                rv_batch = rv_tensor.to(device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
+            else:
+                indexes_flat = indexes_batch.reshape(-1).tolist()
+                rv_flat = decoder.decode_stream(indexes_flat, cdf, cdf_lengths, offsets)
+                rv_batch = torch.tensor(rv_flat, device=device, dtype=y_hat.dtype).reshape(n_pixels, M)
             rv_batch = self.gaussian_conditional.dequantize(rv_batch, means_hat_batch)
             
             y_hat_flat[:, flat_idx] = rv_batch.t()
@@ -480,11 +524,15 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
         padding: int,
     ) -> None:
         """Sequential autoregressive decompression for CPU (diagonal order)."""
-        cdf = self.gaussian_conditional.quantized_cdf.tolist()
-        cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
-        offsets = self.gaussian_conditional.offset.tolist()
-
-        decoder = RansDecoder()
+        use_torch_ans = bool(getattr(self, "torchrans", False)) and HAS_TORCH_ANS
+        if use_torch_ans:
+            cdfs, cdfs_sizes, offsets = self._get_cdf_tensors()
+            decoder = TorchRansDecoder()
+        else:
+            cdf = self.gaussian_conditional.quantized_cdf.tolist()
+            cdf_lengths = self.gaussian_conditional.cdf_length.tolist()
+            offsets = self.gaussian_conditional.offset.tolist()
+            decoder = RansDecoder()
         decoder.set_stream(y_string)
 
         masked_weight = self.context_prediction.weight * self.context_prediction.mask
@@ -508,10 +556,15 @@ class MBT2018WaveFront(JointAutoregressiveHierarchicalPriors):
 
                 indexes = self.gaussian_conditional.build_indexes(scales_hat)
 
-                rv = decoder.decode_stream(
-                    indexes.squeeze().tolist(), cdf, cdf_lengths, offsets
-                )
-                rv = torch.Tensor(rv).reshape(1, -1, 1, 1).to(device)
+                if use_torch_ans:
+                    indexes_tensor = indexes.squeeze().int().contiguous()
+                    rv = decoder.decode_stream(indexes_tensor, cdfs, cdfs_sizes, offsets)
+                    rv = rv.to(device=device, dtype=y_hat.dtype).reshape(1, -1, 1, 1)
+                else:
+                    rv = decoder.decode_stream(
+                        indexes.squeeze().tolist(), cdf, cdf_lengths, offsets
+                    )
+                    rv = torch.Tensor(rv).reshape(1, -1, 1, 1).to(device)
                 rv = self.gaussian_conditional.dequantize(rv, means_hat)
 
                 y_hat[:, :, h + padding, w + padding] = rv.squeeze()
